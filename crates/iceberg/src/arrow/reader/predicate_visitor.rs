@@ -1097,13 +1097,22 @@ mod tests {
         predicate_fn(batch)
     }
 
-    fn check_set_filter(column: ArrayRef, ty: PrimitiveType, literals: Vec<Datum>) {
-        let schema = Arc::new(
+    fn key_schema(ty: PrimitiveType) -> SchemaRef {
+        Arc::new(
             Schema::builder()
                 .with_fields([NestedField::optional(1, "key", Type::Primitive(ty)).into()])
                 .build()
                 .unwrap(),
-        );
+        )
+    }
+
+    fn check_set_filter(column: ArrayRef, ty: PrimitiveType, literals: Vec<Datum>) {
+        let parquet_schema = match column.data_type() {
+            DataType::Int32 => "message m { optional int32 key = 1; }",
+            DataType::Int64 => "message m { optional int64 key = 1; }",
+            _ => "message m { optional binary key (UTF8) = 1; }",
+        };
+        let schema = key_schema(ty);
         let batch = RecordBatch::try_from_iter([("key", column)])
             .unwrap()
             .slice(1, 4);
@@ -1113,12 +1122,13 @@ mod tests {
             apply_predicate_to_batch(
                 key.clone().is_in(literals.clone()),
                 schema.clone(),
-                batch.clone()
-            ),
+                parquet_schema,
+                batch.clone(),
+            ).unwrap(),
             BooleanArray::from_iter(matches)
         );
         assert_eq!(
-            apply_predicate_to_batch(key.is_not_in(literals), schema, batch),
+            apply_predicate_to_batch(key.is_not_in(literals), schema, parquet_schema, batch).unwrap(),
             BooleanArray::from_iter(matches.map(|v| v.map(|matched| !matched)))
         );
     }
@@ -1186,17 +1196,35 @@ mod tests {
         use arrow_array::{Int32Array, Int64Array, StringArray};
         use arrow_cast::cast::cast;
 
-        let ints = Int32Array::from(vec![1, 2]);
-        let longs = Int64Array::from(vec![1, 2]);
-        let strings = StringArray::from(vec!["1", "2"]);
-        let int_index = SetIndex::Int([1].into_iter().collect());
-        let long_index = SetIndex::Long([1].into_iter().collect());
-        let string_index = SetIndex::String([String::from("1")].into_iter().collect());
+        let index = |ty, literals: Vec<Datum>| {
+            let BoundPredicate::Set(set) = Reference::new("key")
+                .is_in(literals)
+                .bind(key_schema(ty), true)
+                .unwrap()
+            else {
+                panic!("expected a bound set predicate");
+            };
+            set.membership_index().unwrap()
+        };
+        let int_index = index(PrimitiveType::Int, (0..64).map(Datum::int).collect());
+        let long_index = index(PrimitiveType::Long, (0..64).map(Datum::long).collect());
+        let string_index = index(
+            PrimitiveType::String,
+            (0..64).map(|i| Datum::string(i.to_string())).collect(),
+        );
+        let ints = Int32Array::from(vec![1, 100]);
+        let longs = Int64Array::from(vec![1, 100]);
+        let strings = StringArray::from(vec!["1", "100"]);
         let expected = Some(BooleanArray::from(vec![true, false]));
         assert_eq!(probe_set(&int_index, &ints, false).unwrap(), expected);
         assert_eq!(probe_set(&long_index, &longs, false).unwrap(), expected);
         assert_eq!(probe_set(&long_index, &ints, false).unwrap(), None);
-        for ty in [DataType::Utf8, DataType::LargeUtf8, DataType::Utf8View] {
+        for ty in [
+            DataType::Utf8,
+            DataType::LargeUtf8,
+            DataType::Utf8View,
+            DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
+        ] {
             let column = cast(&strings, &ty).unwrap();
             assert_eq!(
                 probe_set(&string_index, column.as_ref(), false).unwrap(),
