@@ -975,7 +975,8 @@ mod tests {
     use parquet::schema::types::SchemaDescriptor;
 
     use super::{
-        CollectFieldIdVisitor, PredicateConverter, constant_bool_array, probe_set, residual_for_missing_fields,
+        CollectFieldIdVisitor, PredicateConverter, constant_bool_array, probe_set,
+        residual_for_missing_fields,
     };
     use crate::arrow::reader::projection::build_field_id_map;
     use crate::expr::visitors::bound_predicate_visitor::visit;
@@ -1124,11 +1125,13 @@ mod tests {
                 schema.clone(),
                 parquet_schema,
                 batch.clone(),
-            ).unwrap(),
+            )
+            .unwrap(),
             BooleanArray::from_iter(matches)
         );
         assert_eq!(
-            apply_predicate_to_batch(key.is_not_in(literals), schema, parquet_schema, batch).unwrap(),
+            apply_predicate_to_batch(key.is_not_in(literals), schema, parquet_schema, batch)
+                .unwrap(),
             BooleanArray::from_iter(matches.map(|v| v.map(|matched| !matched)))
         );
     }
