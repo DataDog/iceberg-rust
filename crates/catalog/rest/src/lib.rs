@@ -100,6 +100,8 @@ mod response;
 pub use response::HttpResponse;
 mod endpoint;
 mod properties;
+#[allow(dead_code, reason = "REST metrics delivery is not wired yet.")]
+mod metrics;
 mod types;
 
 pub use auth::*;
