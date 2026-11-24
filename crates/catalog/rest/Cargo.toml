@@ -63,6 +63,7 @@ mockito = { workspace = true }
 # `stream` lets tests build a streaming body to exercise HttpRequestBody::Streaming.
 reqwest = { workspace = true, features = ["stream"] }
 rstest = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true }
 
 [lints]
