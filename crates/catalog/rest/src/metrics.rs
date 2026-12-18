@@ -29,7 +29,6 @@ use serde::ser::Error;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::RestCatalogConfig;
 use crate::auth::AuthSession;
 use crate::client::HttpClient;
 use crate::request::HttpRequest;
@@ -55,7 +54,7 @@ impl Debug for RestMetricsReporter {
 
 #[async_trait::async_trait]
 impl MetricsReporter for RestMetricsReporter {
-    async fn report(&self, report: &MetricsReport) {
+    async fn report(&self, report: MetricsReport) {
         let MetricsReport::Scan(report) = report else {
             return;
         };
@@ -63,7 +62,7 @@ impl MetricsReporter for RestMetricsReporter {
             tracing::warn!("Ignoring REST metrics report for a different table");
             return;
         }
-        let request = match ReportMetricsRequest::try_from(report) {
+        let request = match ReportMetricsRequest::try_from(&report) {
             Ok(request) => request,
             Err(error) => {
                 tracing::warn!(kind = ?error.kind(), "REST metrics report construction failed");
@@ -77,7 +76,7 @@ impl MetricsReporter for RestMetricsReporter {
 impl RestMetricsReporter {
     pub(crate) fn new(
         table_ident: &TableIdent,
-        config: &RestCatalogConfig,
+        table_endpoint: String,
         http_client: HttpClient,
         contextual_session: Arc<dyn AuthSession>,
     ) -> Self {
@@ -85,7 +84,7 @@ impl RestMetricsReporter {
             table_ident: table_ident.clone(),
             http_client,
             contextual_session,
-            endpoint: format!("{}/metrics", config.table_endpoint(table_ident)),
+            endpoint: format!("{table_endpoint}/metrics"),
         }
     }
 
@@ -356,11 +355,18 @@ mod tests {
         uri: String,
         contextual_session: Arc<dyn AuthSession>,
     ) -> RestMetricsReporter {
-        let config = RestCatalogConfig::builder().uri(uri).build();
+        let props = HashMap::from([("uri".to_owned(), uri.clone())]);
+        let config = crate::properties::RestCatalogProperties::from_properties(&props).unwrap();
+        let ident = TableIdent::from_strs(["analytics", "sales", "orders"]).unwrap();
+        let table_endpoint = format!(
+            "{uri}/v1/namespaces/{}/tables/{}",
+            ident.namespace.to_url_string(),
+            ident.name
+        );
         RestMetricsReporter::new(
-            &TableIdent::from_strs(["analytics", "sales", "orders"]).unwrap(),
-            &config,
-            HttpClient::new(&config).unwrap(),
+            &ident,
+            table_endpoint,
+            HttpClient::new(reqwest::Client::new(), &config),
             contextual_session,
         )
     }

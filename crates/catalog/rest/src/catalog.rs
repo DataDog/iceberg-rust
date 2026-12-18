@@ -299,7 +299,7 @@ impl RestCatalogClient {
                 .build()
         });
 
-        let metrics_reporting_enabled = metrics_reporting_enabled(&config, &endpoints);
+        let metrics_reporting_enabled = metrics_reporting_enabled(&props, &endpoints);
         Ok(Self {
             metrics_reporting_enabled,
             auth_manager,
@@ -372,9 +372,11 @@ impl RestCatalogClient {
     }
 }
 
-fn metrics_reporting_enabled(config: &RestCatalogConfig, endpoints: &HashSet<Endpoint>) -> bool {
-    config
-        .props
+fn metrics_reporting_enabled(
+    props: &HashMap<String, String>,
+    endpoints: &HashSet<Endpoint>,
+) -> bool {
+    props
         .get("rest-metrics-reporting-enabled")
         .is_none_or(|value| value.eq_ignore_ascii_case("true"))
         && endpoints.contains(&*V1_REPORT_METRICS)
@@ -389,7 +391,7 @@ fn configure_table_reporting(
     if client.metrics_reporting_enabled {
         builder.metrics_reporter(Arc::new(RestMetricsReporter::new(
             table_ident,
-            &client.config,
+            client.table_endpoint(table_ident),
             client.http_client.clone(),
             contextual_session,
         )))
@@ -5898,9 +5900,10 @@ mod tests {
         )
         .await;
         let (mut catalog, seen) = context_catalog(
-            RestCatalogConfig::builder().uri(server.url()).build(),
+            RestCatalogTestFixture::builder().uri(server.url()).build(),
             false,
-        );
+        )
+        .await;
         catalog.storage_factory = Some(Arc::new(LocalFsStorageFactory));
         let context = SessionContext::builder()
             .session_id("alice".to_owned())
@@ -6038,11 +6041,9 @@ mod tests {
                 .with_body(config.to_string())
                 .create_async()
                 .await;
-            let catalog = session_catalog(RestCatalogConfig::builder().uri(server.url()).build());
-            assert_eq!(
-                catalog.client().await.unwrap().metrics_reporting_enabled,
-                expected
-            );
+            let catalog =
+                session_catalog(RestCatalogTestFixture::builder().uri(server.url()).build()).await;
+            assert_eq!(catalog.client.metrics_reporting_enabled, expected);
         }
     }
 
@@ -6051,7 +6052,7 @@ mod tests {
 
     #[async_trait]
     impl iceberg::metrics::MetricsReporter for SignalReporter {
-        async fn report(&self, _: &iceberg::metrics::MetricsReport) {
+        async fn report(&self, _: iceberg::metrics::MetricsReport) {
             self.0.send(()).await.unwrap();
         }
     }
@@ -6066,7 +6067,7 @@ mod tests {
 
         #[async_trait]
         impl MetricsReporter for CheckedReporter {
-            async fn report(&self, report: &MetricsReport) {
+            async fn report(&self, report: MetricsReport) {
                 self.0.report(report).await;
                 self.1.send(()).await.unwrap();
             }
@@ -6090,16 +6091,18 @@ mod tests {
             .expect(0)
             .create_async()
             .await;
-        let catalog = session_catalog(RestCatalogConfig::builder().uri(server.url()).build());
+        let catalog =
+            session_catalog(RestCatalogTestFixture::builder().uri(server.url()).build()).await;
         let context = SessionContext::empty();
         let table = catalog
             .load_table(&context, &test_table_ident())
             .await
             .unwrap();
-        let client = catalog.client().await.unwrap();
+        let client = &catalog.client;
+        let other_ident = TableIdent::from_strs(["ns1", "other"]).unwrap();
         let reporter = RestMetricsReporter::new(
-            &TableIdent::from_strs(["ns1", "other"]).unwrap(),
-            &client.config,
+            &other_ident,
+            client.table_endpoint(&other_ident),
             client.http_client.clone(),
             client.contextual_session(&context).await.unwrap(),
         );
@@ -6139,7 +6142,8 @@ mod tests {
             .expect(0)
             .create_async()
             .await;
-        let catalog = session_catalog(RestCatalogConfig::builder().uri(server.url()).build());
+        let catalog =
+            session_catalog(RestCatalogTestFixture::builder().uri(server.url()).build()).await;
         let table = catalog
             .load_table(&SessionContext::empty(), &test_table_ident())
             .await
